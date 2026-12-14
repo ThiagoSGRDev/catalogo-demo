@@ -1720,6 +1720,11 @@
         <div class="field-hint">A opção "Retirar no local" continua grátis, sem precisar configurar.</div>
       </div>
       <div class="field">
+        <label for="cepOrigemInput">CEP de origem do frete (de onde você despacha)</label>
+        <input type="text" id="cepOrigemInput" placeholder="Ex: 01310100" maxlength="9" inputmode="numeric">
+        <div class="field-hint">Usado para calcular o frete real (PAC, Sedex etc.). Só você vê este CEP. Em branco: usa o CEP padrão da plataforma.</div>
+      </div>
+      <div class="field">
         <label>Até onde o motoboy alcança (faixa de CEP)</label>
         <div style="display:flex; gap:10px;">
           <input type="text" id="cepMotoboyInicioInput" placeholder="CEP inicial (ex: 01000000)" maxlength="8" inputmode="numeric">
@@ -8479,6 +8484,8 @@
     preencherRegras(data || {});
     const pagSalvos = (data && Array.isArray(data.pagamentos_manuais)) ? data.pagamentos_manuais : [];
     document.querySelectorAll('#pagManuaisChecks input').forEach(c => c.checked = pagSalvos.includes(c.value));
+    const { data: orig } = await supabaseClient.from('loja_frete_origem').select('cep_origem').eq('loja_id', ADMIN_LOJA_ID).maybeSingle();
+    document.getElementById('cepOrigemInput').value = orig?.cep_origem || '';
     await carregarCustos();
     document.getElementById('custosTipoCampos').innerHTML = TIPOS_PRECO.map(tipo => {
       const k = tipo.replace(/\s/g, '_'), v = CUSTOS.get('tipo:' + tipo);
@@ -9333,6 +9340,12 @@
       return;
     }
 
+    const cepOrigem = document.getElementById('cepOrigemInput').value.replace(/\D/g, '');
+    if(cepOrigem && cepOrigem.length !== 8){
+      showToast('CEP de origem inválido — precisa ter 8 dígitos.', 'error');
+      return;
+    }
+
     const descontos = lerDescontos();
     if(descontos.pagueLeveInvalido){ showToast('No "Pague X leve Y", o "Leve" precisa ser maior que o "Pague".', 'error'); return; }
     const regras = lerRegras();
@@ -9360,6 +9373,14 @@
       })
       .eq('loja_id', ADMIN_LOJA_ID);
     if(!error) await salvarCustos();
+    let erroOrigem = null;
+    if(!error){
+      if(cepOrigem){
+        ({ error: erroOrigem } = await supabaseClient.from('loja_frete_origem').upsert({ loja_id: ADMIN_LOJA_ID, cep_origem: cepOrigem, updated_at: new Date().toISOString() }));
+      } else {
+        ({ error: erroOrigem } = await supabaseClient.from('loja_frete_origem').delete().eq('loja_id', ADMIN_LOJA_ID));
+      }
+    }
 
     btn.disabled = false;
     btn.textContent = 'Salvar preços';
@@ -9368,6 +9389,7 @@
       showToast('Erro ao salvar preços: ' + error.message, 'error');
       return;
     }
+    if(erroOrigem) showToast('Preços salvos, mas o CEP de origem não foi salvo: ' + erroOrigem.message, 'error');
 
     if(ADMIN_USA_MESTRE){
       const linhas = TIPOS_PRECO.map(tipo => {
