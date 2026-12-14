@@ -17,3 +17,13 @@ Reconstruir o catálogo demo/mestre no projeto novo: ligas, times, logos das lig
 4. Como o Thiago acessa o painel administrador do catálogo mestre no projeto novo (a conta antiga era do banco perdido; login atual falha).
 
 Não focar na Manto Dez nesta tarefa.
+
+## Correção adicional do Thiago (2026-12-14 17:03)
+Era para copiar tudo exatamente como funcionava antes, a partir do repositório catalogo-demo. O repositório é o mesmo; o que mudou foi o projeto Supabase. Código, painel, catálogo e estrutura foram preservados/recriados, mas os dados e arquivos do catálogo mestre não vieram. Não inventar demo fictícia como substituta: reconstruir o mestre fiel ao comportamento descrito no código.
+
+Mapa já confirmado no schema:
+- `ligas`: nome, icone_url (logo da liga), foto_atleta_url (foto do jogador da liga), ordem, loja_id.
+- `subligas`: liga_nome, nome, icone_url, ordem, loja_id.
+- `teams`: nome, sigla, cor, imagem_url (foto do jogador do time), escudo_url, liga, subliga, continente, loja_id.
+- `products` + `product_images`: produtos do mestre herdados pelas lojas com usa_catalogo_mestre.
+- `lojas`: eh_catalogo_mestre, usa_catalogo_mestre, catalogo_mestre_id.
