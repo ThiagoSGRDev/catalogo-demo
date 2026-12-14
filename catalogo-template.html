@@ -3826,6 +3826,9 @@
         // crossOrigin ANTES do src: só assim o navegador permite medir o
         // brilho da imagem no canvas (ver ajustarFundoDaLogo).
         img.crossOrigin = 'anonymous';
+        // Se o servidor da foto não liberar leitura entre domínios, a logo não
+        // carregaria: tenta de novo sem o crossOrigin (só perde o ajuste de fundo).
+        img.onerror = () => { img.onerror = null; img.removeAttribute('crossorigin'); img.src = url; };
         img.src = url;
         img.style.display = 'block';
         padrao.style.display = 'none';
