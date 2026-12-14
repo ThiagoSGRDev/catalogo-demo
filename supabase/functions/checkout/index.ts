@@ -188,7 +188,7 @@ async function criar(body: any) {
         const r = await fetch(`${SUPABASE_URL}/functions/v1/calcular-frete`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SERVICE_KEY}`, apikey: SERVICE_KEY },
-          body: JSON.stringify({ cepDestino: endereco.cep, quantidade: itens.reduce((s, i) => s + i.qty, 0) }),
+          body: JSON.stringify({ cepDestino: endereco.cep, quantidade: itens.reduce((s, i) => s + i.qty, 0), lojaSlug: loja.slug }),
         });
         const f = await r.json();
         const op = f?.disponivel && Array.isArray(f.opcoes) ? f.opcoes.find((o: any) => o.id === freteId) : null;

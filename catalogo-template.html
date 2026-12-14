@@ -6265,7 +6265,7 @@ const PRODUCT_DATA = {};  // preenchido do Supabase (products + product_images)
     try {
       const quantidade = order.reduce((soma, item) => soma + item.qty, 0) || 1;
       const { data, error } = await supabaseClient.functions.invoke('calcular-frete', {
-        body: { cepDestino, quantidade }
+        body: { cepDestino, quantidade, lojaSlug: (typeof LOJA_SLUG !== 'undefined' ? LOJA_SLUG : '') }
       });
       if(error || !data || !data.disponivel || !Array.isArray(data.opcoes) || !data.opcoes.length) return;
 
