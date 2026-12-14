@@ -62,7 +62,7 @@ Deno.serve(async (req: Request) => {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'Authorization': `Bearer ${token}`,
-        'User-Agent': 'Manto Hub (contato@mantohub.com.br)',
+        'User-Agent': 'Katalogo Hub (contato@katalogohub.com)',
       },
       body: JSON.stringify({
         from: { postal_code: cepOrigem },

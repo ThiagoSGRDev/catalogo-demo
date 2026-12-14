@@ -164,7 +164,7 @@ Deno.serve(async (req: Request) => {
         cycle: cicloPlano,
         value: valorPlano,
         nextDueDate: amanha(),
-        description: `Assinatura Manto Hub (${planoEscolhido}) - ${nomeLoja}`,
+        description: `Assinatura Katalogo Hub (${planoEscolhido}) - ${nomeLoja}`,
       }),
     });
     const assinaturaJson = await criaAssinatura.json();
