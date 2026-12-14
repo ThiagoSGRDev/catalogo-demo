@@ -2930,10 +2930,78 @@
   // 🔌 CONEXÃO COM O BANCO (projeto Supabase "catalogo-demo")
   // ============================================================
   const SUPABASE_CONFIG = {
-    url: "https://qqoepslbisxpswabrkqe.supabase.co",
-    publishableKey: "sb_publishable_t-LqIKyLqCT4Kx8Hgi7JcA_tvk3gjsy"
+    url: "https://uxwmcmovsgtghqhqdalq.supabase.co",
+    publishableKey: "sb_publishable_SNcVGNzBSFacWoudeXad1A_u4reVGs-"
   };
   const supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.publishableKey);
+
+  // ============================================================
+  // 🖼️ FOTOS NO CLOUDFLARE R2
+  // Todo envio/remoção de foto do painel passa por aqui (função r2-upload).
+  // Nada novo é gravado no Storage do Supabase. A interface imita a do
+  // storage do Supabase (from/upload/getPublicUrl/remove) de propósito.
+  // ============================================================
+  const FOTOS_PUBLIC_URL = "https://fotos.katalogohub.com";
+  const FOTOS_FUNCAO_URL = SUPABASE_CONFIG.url + "/functions/v1/r2-upload";
+  const fotosCodificarCaminho = (caminho) => String(caminho).split('/').map(encodeURIComponent).join('/');
+
+  // Devolve o caminho dentro do bucket, venha a foto do R2 ou do Storage antigo.
+  function caminhoNoBucket(url, bucket){
+    const u = String(url || '').split('?')[0];
+    const marcas = [FOTOS_PUBLIC_URL + '/' + bucket + '/', '/object/public/' + bucket + '/'];
+    for(const marca of marcas){
+      const i = u.indexOf(marca);
+      if(i !== -1) return decodeURIComponent(u.slice(i + marca.length));
+    }
+    return null;
+  }
+
+  async function fotosChamar(query, opcoes){
+    const { data: sessao } = await supabaseClient.auth.getSession();
+    const token = sessao && sessao.session && sessao.session.access_token;
+    if(!token) return { data: null, error: { message: 'Sessão expirada. Entre de novo no painel.', statusCode: '401' } };
+    try {
+      const r = await fetch(FOTOS_FUNCAO_URL + '?' + query, {
+        method: 'POST',
+        headers: Object.assign({ Authorization: 'Bearer ' + token, apikey: SUPABASE_CONFIG.publishableKey }, opcoes.headers),
+        body: opcoes.body
+      });
+      const j = await r.json().catch(() => ({}));
+      if(!r.ok) return { data: null, error: { message: j.error || j.message || ('erro ' + r.status), statusCode: String(r.status) } };
+      return { data: j, error: null };
+    } catch(e){
+      return { data: null, error: { message: 'Sem conexão para enviar a foto. Tente de novo.', statusCode: '0' } };
+    }
+  }
+
+  const fotosR2 = {
+    from(bucket){
+      return {
+        async upload(path, arquivo, opcoes){
+          const o = opcoes || {};
+          const query = new URLSearchParams({ bucket, path, upsert: o.upsert ? '1' : '0' }).toString();
+          const tipo = o.contentType || (arquivo && arquivo.type) || 'application/octet-stream';
+          const { data, error } = await fotosChamar(query, { headers: { 'Content-Type': tipo }, body: arquivo });
+          return error ? { data: null, error } : { data: { path: data.path }, error: null };
+        },
+        getPublicUrl(path){
+          return { data: { publicUrl: FOTOS_PUBLIC_URL + '/' + bucket + '/' + fotosCodificarCaminho(path) } };
+        },
+        async remove(paths){
+          const lista = (paths || []).filter(Boolean);
+          if(!lista.length) return { data: [], error: null };
+          const { data, error } = await fotosChamar('acao=apagar', {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bucket, paths: lista })
+          });
+          // Fotos antigas ainda podem estar no Storage do Supabase: apaga lá também.
+          try { await supabaseClient['storage'].from(bucket).remove(lista); }
+          catch(e){ console.error('Nao consegui apagar do Storage antigo', e); }
+          return error ? { data: null, error } : { data: lista, error: null };
+        }
+      };
+    }
+  };
 
   const SIZES = ["P","M","G","GG","2XL","3XL","4XL"];
   const KID_SIZES = ["16","18","20","22","24","26","28"];
@@ -3709,9 +3777,7 @@
   }
 
   function persCaminhoNoStorage(url){
-    const marca = '/object/public/' + STORAGE_BUCKET + '/';
-    const i = String(url || '').indexOf(marca);
-    return i === -1 ? null : decodeURIComponent(String(url).slice(i + marca.length));
+    return caminhoNoBucket(url, STORAGE_BUCKET);
   }
 
   function persListaDeTamanhos(){
@@ -3880,18 +3946,18 @@
     try { arquivo = await comprimirImagem(file, 1400, 0.85, true); }
     catch(e){ console.error('Nao consegui comprimir a foto, enviando original', e); }
 
-    const { error: upErr } = await supabaseClient.storage.from(STORAGE_BUCKET)
+    const { error: upErr } = await fotosR2.from(STORAGE_BUCKET)
       .upload(path, arquivo, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(upErr){ showToast('Erro ao enviar foto: ' + upErr.message, 'error'); return null; }
 
-    const { data: pub } = supabaseClient.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+    const { data: pub } = fotosR2.from(STORAGE_BUCKET).getPublicUrl(path);
     const { data, error } = await supabaseClient.from('loja_produtos_imagens')
       .insert({ loja_id: ADMIN_LOJA_ID, product_id: productId, url: pub.publicUrl, ordem })
       .select('id, url, ordem').single();
 
     if(error){
       // Sem a linha no banco o arquivo ficaria órfão ocupando espaço.
-      await supabaseClient.storage.from(STORAGE_BUCKET).remove([path]);
+      await fotosR2.from(STORAGE_BUCKET).remove([path]);
       showToast('Erro ao salvar a foto: ' + error.message, 'error');
       return null;
     }
@@ -3908,7 +3974,7 @@
 
     const caminho = persCaminhoNoStorage(img.url);
     if(caminho){
-      try { await supabaseClient.storage.from(STORAGE_BUCKET).remove([caminho]); }
+      try { await fotosR2.from(STORAGE_BUCKET).remove([caminho]); }
       catch(e){ console.error('Nao consegui apagar o arquivo da foto', e); }
     }
 
@@ -4050,7 +4116,7 @@
       return;
     }
     if(caminhos.length){
-      try { await supabaseClient.storage.from(STORAGE_BUCKET).remove(caminhos); }
+      try { await fotosR2.from(STORAGE_BUCKET).remove(caminhos); }
       catch(e){ console.error('Nao consegui apagar os arquivos das fotos', e); }
     }
 
@@ -4160,12 +4226,12 @@
         const comprimido = await comprimirImagem(original, alvo.maxDim, 0.82);
 
         const caminho = `${ADMIN_LOJA_ID}/otimizada-${Date.now()}-${Math.random().toString(36).slice(2,8)}.webp`;
-        const { error: erroUpload } = await supabaseClient.storage
+        const { error: erroUpload } = await fotosR2
           .from(alvo.bucket)
           .upload(caminho, comprimido, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO, upsert: false });
         if(erroUpload) throw erroUpload;
 
-        const { data: publica } = supabaseClient.storage.from(alvo.bucket).getPublicUrl(caminho);
+        const { data: publica } = fotosR2.from(alvo.bucket).getPublicUrl(caminho);
         const { error: erroBanco } = await supabaseClient
           .from(alvo.tabela)
           .update({ [alvo.campo]: publica.publicUrl })
@@ -4489,9 +4555,9 @@
     try { arquivo = await comprimirImagem(await recortarEspacoVazio(file), 600, 0.9); }
     catch(e){ console.error('Não consegui processar a logo, enviando original', e); }
     const path = `${ADMIN_LOJA_ID}/logo-loja-${Date.now()}.webp`;
-    const { error } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivo, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivo, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(error){ showToast('Não consegui enviar a logo: ' + error.message, 'error'); obRender(); return; }
-    ob.logo = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path).data.publicUrl;
+    ob.logo = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path).data.publicUrl;
     try {
       ob.sugeridas = await obCoresDaImagem(arquivo);
       if(ob.sugeridas[0]) ob.cor = ob.sugeridas[0];
@@ -5384,7 +5450,7 @@
     try { arquivoParaEnviar = await comprimirImagem(file, 1400, 0.85, true); }
     catch(e){ console.error('Não consegui comprimir a foto do produto, enviando original', e); }
 
-    const { error: uploadError } = await supabaseClient.storage
+    const { error: uploadError } = await fotosR2
       .from(STORAGE_BUCKET)
       .upload(path, arquivoParaEnviar, { upsert: true, contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
 
@@ -5393,7 +5459,7 @@
       return;
     }
 
-    const { data: publicUrlData } = supabaseClient.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(STORAGE_BUCKET).getPublicUrl(path);
     const publicUrl = publicUrlData.publicUrl;
 
     const { error: dbError } = await supabaseClient.from('product_images')
@@ -5438,13 +5504,9 @@
     try {
       const produto = PRODUCTS_CACHE.find(p => String(p.id) === String(id));
       const caminhos = (produto && produto.product_images || [])
-        .map(img => {
-          const marca = '/object/public/produtos/';
-          const i = String(img.url || '').indexOf(marca);
-          return i === -1 ? null : decodeURIComponent(String(img.url).slice(i + marca.length));
-        })
+        .map(img => caminhoNoBucket(img.url, 'produtos'))
         .filter(Boolean);
-      if(caminhos.length) await supabaseClient.storage.from('produtos').remove(caminhos);
+      if(caminhos.length) await fotosR2.from('produtos').remove(caminhos);
     } catch(e){
       console.error('Nao consegui remover as fotos do Storage', e);
     }
@@ -5510,12 +5572,7 @@
   }
 
   function caminhosStorageDoProduto(p){
-    const marca = '/object/public/produtos/';
-    return (p && p.product_images || []).map(img => {
-      const u = String(img.url || '');
-      const i = u.indexOf(marca);
-      return i === -1 ? null : decodeURIComponent(u.slice(i + marca.length));
-    }).filter(Boolean);
+    return (p && p.product_images || []).map(img => caminhoNoBucket(img.url, 'produtos')).filter(Boolean);
   }
 
   // Exclui produtos em lotes. Devolve quantos o banco realmente apagou
@@ -5523,7 +5580,7 @@
   async function excluirProdutosPorId(produtos, aoProgredir){
     const caminhos = produtos.flatMap(caminhosStorageDoProduto);
     for(let i = 0; i < caminhos.length; i += 500){
-      try { await supabaseClient.storage.from('produtos').remove(caminhos.slice(i, i + 500)); }
+      try { await fotosR2.from('produtos').remove(caminhos.slice(i, i + 500)); }
       catch(e){ console.error('Nao consegui remover fotos do Storage', e); }
     }
     let apagados = 0; const erros = [];
@@ -5816,12 +5873,12 @@
         }
       }
 
-      const { error: uploadError } = await supabaseClient.storage.from(HERO_BUCKET).upload(path, arquivoParaEnviar, { upsert: true, contentType: contentTypeFinal, cacheControl: CACHE_CONTROL_LONGO });
+      const { error: uploadError } = await fotosR2.from(HERO_BUCKET).upload(path, arquivoParaEnviar, { upsert: true, contentType: contentTypeFinal, cacheControl: CACHE_CONTROL_LONGO });
       if(uploadError){
         showToast('Erro ao enviar arquivo do banner: ' + uploadError.message, 'error');
         continue;
       }
-      const { data: publicUrlData } = supabaseClient.storage.from(HERO_BUCKET).getPublicUrl(path);
+      const { data: publicUrlData } = fotosR2.from(HERO_BUCKET).getPublicUrl(path);
       const { error: dbError } = await supabaseClient.from('hero_banners').insert({ url: publicUrlData.publicUrl, ordem: proximaOrdem, loja_id: ADMIN_LOJA_ID, dispositivo });
       if(dbError){ showToast('Erro ao salvar no banco: ' + dbError.message, 'error'); continue; }
       proximaOrdem++;
@@ -6193,9 +6250,9 @@
     let arquivoParaEnviar = file;
     try { arquivoParaEnviar = await comprimirImagem(file, 400, 0.85); }
     catch(e){ console.error('Não consegui comprimir o ícone, enviando original', e); }
-    const { error } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(error){ showToast('Erro ao enviar ícone: ' + error.message, 'error'); renderLigaFormIcon(); return; }
-    const { data } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     ligaFormIconUrl = data.publicUrl;
     renderLigaFormIcon();
   }
@@ -6322,9 +6379,9 @@
     let arquivoParaEnviar = file;
     try { arquivoParaEnviar = await comprimirImagem(file, 400, 0.85); }
     catch(e){ console.error('Não consegui comprimir o ícone, enviando original', e); }
-    const { error } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(error){ showToast('Erro ao enviar ícone: ' + error.message, 'error'); renderSubligaFormIcon(); return; }
-    const { data } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     subligaFormIconUrl = data.publicUrl;
     renderSubligaFormIcon();
   }
@@ -6403,13 +6460,13 @@
     try { arquivoParaEnviar = await comprimirImagem(file, 500, 0.85); }
     catch(e){ console.error('Não consegui comprimir o escudo, enviando original', e); }
 
-    const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(uploadError){
       showToast('Erro ao enviar escudo: ' + uploadError.message, 'error');
       renderTeamEscudoGrid();
       return;
     }
-    const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     teamEscudoUrl = publicUrlData.publicUrl;
     renderTeamEscudoGrid();
   }
@@ -7294,13 +7351,13 @@
     const reRender = ehLiga ? renderLigaFormFoto : renderTeamFotoBustGrid;
     document.getElementById(gridId).innerHTML = `<div class="image-slot"><div class="uploading"><span class="spinner"></span></div></div>`;
 
-    const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, blob, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, blob, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(uploadError){
       showToast('Erro ao enviar foto do jogador: ' + uploadError.message, 'error');
       reRender();
       return;
     }
-    const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     if(ehLiga) ligaFormFotoUrl = publicUrlData.publicUrl;
     else teamFotoBustUrl = publicUrlData.publicUrl;
     reRender();
@@ -7752,9 +7809,9 @@
       const prefixo = it.tipo === 'escudo' ? 'escudo' : 'busto';
       const campo = it.tipo === 'escudo' ? 'escudo_url' : 'imagem_url';
       const path = `${ADMIN_LOJA_ID}/${prefixo}-${Date.now()}-${Math.random().toString(36).slice(2,8)}.webp`;
-      const { error: upErr } = await loteComRetry(() => supabaseClient.storage.from(TEAMS_BUCKET).upload(path, it.blob, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO, upsert: true }));
+      const { error: upErr } = await loteComRetry(() => fotosR2.from(TEAMS_BUCKET).upload(path, it.blob, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO, upsert: true }));
       if(upErr){ it.aviso = 'Erro ao enviar: ' + upErr.message; falhas++; continue; }
-      const url = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path).data.publicUrl;
+      const url = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path).data.publicUrl;
       const { data: gravados, error: dbErr } = await loteComRetry(() => supabaseClient.from('teams').update({ [campo]: url }).eq('id', it.team.id).select('id'));
       if(dbErr){ it.aviso = 'Erro ao gravar no time: ' + dbErr.message; falhas++; continue; }
       // Sem linha alterada = o time é de outro catálogo (ex.: do catálogo mestre) e este login não pode editar.
@@ -9969,13 +10026,13 @@
     catch(e){ console.error('Erro ao processar imagem da escrita', e); }
 
     const path = `${ADMIN_LOJA_ID}/texto-barra-superior-${Date.now()}.webp`;
-    const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(uploadError){
       showToast('Erro ao enviar imagem: ' + uploadError.message, 'error');
       renderLojaImagemTextoBarraGrid();
       return;
     }
-    const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     lojaImagemTextoBarra = publicUrlData.publicUrl;
     previewXY.x = null; previewXY.y = null;
     renderLojaImagemTextoBarraGrid();
@@ -10016,13 +10073,13 @@
     }
     catch(e){ console.error('Erro ao processar imagem de barra', e); }
 
-    const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(uploadError){
       showToast('Erro ao enviar imagem: ' + uploadError.message, 'error');
       (tipo === 'barra-superior' ? renderLojaImagemBarraSuperiorGrid : renderLojaImagemBarraRodapeGrid)();
       return;
     }
-    const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     callback(publicUrlData.publicUrl);
   }
 
@@ -10066,13 +10123,13 @@
     }
     catch(e){ console.error('Não consegui processar o logo, enviando original', e); }
 
-    const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+    const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
     if(uploadError){
       showToast('Erro ao enviar logo: ' + uploadError.message, 'error');
       renderLojaLogoGrid();
       return;
     }
-    const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+    const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
     lojaLogoUrl = publicUrlData.publicUrl;
     renderLojaLogoGrid();
   }
@@ -10114,12 +10171,12 @@
       try { arquivoParaEnviar = await comprimirImagem(file, 200, 0.9); }
       catch(e){ console.error('Não consegui comprimir o ícone de pagamento, enviando original', e); }
 
-      const { error: uploadError } = await supabaseClient.storage.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
+      const { error: uploadError } = await fotosR2.from(TEAMS_BUCKET).upload(path, arquivoParaEnviar, { contentType: 'image/webp', cacheControl: CACHE_CONTROL_LONGO });
       if(uploadError){
         showToast(`Erro ao enviar "${file.name}": ` + uploadError.message, 'error');
         continue;
       }
-      const { data: publicUrlData } = supabaseClient.storage.from(TEAMS_BUCKET).getPublicUrl(path);
+      const { data: publicUrlData } = fotosR2.from(TEAMS_BUCKET).getPublicUrl(path);
       lojaPaymentIcons.push({ nome: nomeArquivo, url: publicUrlData.publicUrl });
     }
     renderLojaPaymentGrid();

@@ -2206,8 +2206,8 @@
   // organizar assim — funciona igual, só muda a forma de carregar.)
   // ============================================================
   window.SUPABASE_CONFIG = {
-    url: "https://qqoepslbisxpswabrkqe.supabase.co",
-    publishableKey: "sb_publishable_vN1Q4fw4uTm1sflUx8KmCQ_eVrIoCzr"
+    url: "https://uxwmcmovsgtghqhqdalq.supabase.co",
+    publishableKey: "sb_publishable_SNcVGNzBSFacWoudeXad1A_u4reVGs-"
   };
 
   // PROTEÇÃO DE IMAGEM (parte 2 -- a parte 1, em CSS, está lá em cima).
@@ -2992,6 +2992,9 @@
         // crossOrigin ANTES do src: só assim o navegador permite medir o
         // brilho da imagem no canvas (ver ajustarFundoDaLogo).
         img.crossOrigin = 'anonymous';
+        // Se o servidor da foto não liberar leitura entre domínios, a logo não
+        // carregaria: tenta de novo sem o crossOrigin (só perde o ajuste de fundo).
+        img.onerror = () => { img.onerror = null; img.removeAttribute('crossorigin'); img.src = url; };
         img.src = url;
         img.style.display = 'block';
         padrao.style.display = 'none';
