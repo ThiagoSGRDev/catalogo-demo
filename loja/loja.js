@@ -8,12 +8,12 @@ const getSupabaseConfig = () => {
   const url =
     (typeof process !== 'undefined' && process.env.VITE_SUPABASE_URL) ||
     window.SUPABASE_CONFIG?.url ||
-    'https://qqoepslbisxpswabrkqe.supabase.co';
+    'https://uxwmcmovsgtghqhqdalq.supabase.co';
 
   const key =
     (typeof process !== 'undefined' && process.env.VITE_SUPABASE_ANON_KEY) ||
     window.SUPABASE_CONFIG?.publishableKey ||
-    'sb_publishable_vN1Q4fw4uTm1sflUx8KmCQ_eVrIoCzr';
+    'sb_publishable_SNcVGNzBSFacWoudeXad1A_u4reVGs-';
 
   return { url, key };
 };

@@ -3,8 +3,8 @@
 // manifesto "blob:" montado no navegador cai em "criar atalho" ou "já instalado".
 // Só lê dados públicos (nome e cor da loja) com a chave publicável do Supabase.
 
-const SUPABASE_URL = 'https://qqoepslbisxpswabrkqe.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_vN1Q4fw4uTm1sflUx8KmCQ_eVrIoCzr';
+const SUPABASE_URL = 'https://uxwmcmovsgtghqhqdalq.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_SNcVGNzBSFacWoudeXad1A_u4reVGs-';
 
 const COR_PADRAO = '#0A0D10';
 
