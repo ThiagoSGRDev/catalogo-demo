@@ -66,3 +66,13 @@ Advisors de segurança do projeto novo:
 3. Trocar URL/chave pública do Supabase no código (10 ocorrências) e nas variáveis da Vercel; conferir domínios `katalogohub.com`, `www` e subdomínios. **Só com OK do Thiago, depois dos segredos.**
 4. Prova ponta a ponta (loja de teste, foto no R2, catálogo, pedido WhatsApp, checkout em teste, Storage do Supabase = 0).
 5. PR #4 (R2) e este PR: revisão e merge são do Thiago.
+
+## Correção: CEP de origem do frete por loja (calcular-frete)
+
+- **Premissa corrigida:** não existia CEP de origem por loja no banco nem no painel (só `store_settings.cep_motoboy_inicio/fim` e `uf_local`, que são da entrega por motoboy). A função usava só o segredo global `SUPERFRETE_CEP_ORIGEM`.
+- **Criado:** tabela `loja_frete_origem(loja_id, cep_origem 8 dígitos, updated_at)` com RLS só para o dono da loja e sem acesso anônimo (`store_settings` é de leitura pública; o CEP do lojista pode ser o do endereço dele). Migration `20261214000000_loja_frete_origem.sql`, aplicada no projeto novo.
+- **calcular-frete:** recebe `lojaSlug`, lê o CEP da loja com service role; se a loja não tem CEP (ou falha a consulta), usa `SUPERFRETE_CEP_ORIGEM` como reserva; sem nenhum dos dois, responde `disponivel:false`. A resposta inclui `origemCep: 'loja' | 'reserva'`.
+- **Quem envia `lojaSlug`:** `checkout` (cálculo no servidor), `catalogo-template.html`, `loja/katalogo-hub/index.html`.
+- **Painel:** campo "CEP de origem do frete" em Preços (`dashboard/index.html`); em branco apaga o CEP da loja e volta a usar a reserva.
+- **Implantado:** `calcular-frete` (v19) e `checkout` (v18) no projeto `uxwmcmovsgtghqhqdalq`. HTML do painel/catálogo só no PR (não publicado na Vercel).
+- **Não testado:** nenhuma chamada real (sem `SUPERFRETE_TOKEN` configurado) e o campo do painel não foi exercitado no navegador.
