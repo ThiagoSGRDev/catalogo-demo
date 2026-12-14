@@ -88,3 +88,18 @@ Endereços de foto no banco (todos `.../storage/v1/object/public/...`; nenhum ap
 3. Liberar o modo cheio; acompanhar `migracao_r2` até 0 pendentes.
 4. Só então a trava `migracao_r2_apagar = sim` e confirmar no painel do Supabase que o uso caiu e o projeto destravou.
 5. Remover o INSERT da política do Storage.
+
+## 9. Testes de leitura/apagar (14/12/2026, pedidos pelo Thiago)
+Chamadas só de leitura; **nada foi apagado nem copiado**.
+
+| Caminho | Resultado |
+|---|---|
+| API REST, Auth, Storage (lista de buckets e objeto público) e Edge Functions, com a chave pública | **402** em todos, inclusive `rest/v1` e `auth/v1`: a trava está no portão do projeto, antes de olhar a chave |
+| Edge Function lendo com service role (`migrar-r2`) | A função **nem inicia**: o cron do próprio projeto recebe 402 a cada minuto (últimas 8 respostas em `net._http_response`) |
+| Service role direto no Storage | **Não testado com a chave** (não a tenho, e ela não deve vir pelo chat). Pelo padrão acima, o 402 independe da chave |
+| Apagar órfãos pela API | Mesma trava (402): não funciona. **Nenhum órfão foi apagado** |
+| Apagar/baixar pelo painel do Supabase (Studio) | **Não consegui testar** (sem sessão logada nem navegador aqui). Teste manual de 2 minutos abaixo |
+| SQL (`execute_sql`, via API de gerenciamento) | Funciona, mas só enxerga metadados; não entrega o conteúdo dos arquivos |
+
+Teste manual para o Thiago (painel do Supabase → Storage → `produtos`): (1) baixar uma foto; (2) apagar um arquivo órfão. Se **baixar** funcionar, dá para migrar pelo painel (sem Edge Function). Se **apagar** funcionar, vale conferir se o uso cai; lembre que só os 721 MB órfãos não bastam (restam ~1.406 MB).
+Se nenhum dos dois funcionar: enviar o ticket em `relatorios/001-ticket-supabase.md`.
