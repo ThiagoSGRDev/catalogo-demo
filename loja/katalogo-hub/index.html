@@ -3999,9 +3999,15 @@ const PRODUCT_DATA = {};  // preenchido do Supabase (products + product_images)
   // Recebe o ID do produto (mesmo formato usado em favoritos: "NomeDoTime||Tipo").
   // Localiza o time a partir do ID e delega para openProduct, que já resolve por ID.
   async function openFavoriteProduct(id){
+    // IDs antigos: "NomeDoTime||Tipo". IDs atuais (importados): slug
+    // (ex.: "inter-de-milao-reserva-2026-27-jogador-adulto"), sem o nome
+    // do time embutido — esses abrem direto pelo banco. Sem isso, o
+    // Comprar dos carrosséis da home, da listagem geral, da busca e dos
+    // favoritos retornava em silêncio e o cliente não saía do lugar.
+    if(!String(id).includes("||")){ await abrirProdutoDireto(id); return; }
     const teamNome = id.split("||")[0];
     const team = TEAMS.find(t => t.nome === teamNome);
-    if(!team) return;
+    if(!team){ await abrirProdutoDireto(id); return; }
     await chooseTeam(team);
     openProduct(id);
   }
